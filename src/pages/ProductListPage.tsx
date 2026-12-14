@@ -1,49 +1,45 @@
-import { useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { catalogApi, errorMessage, type Category, type Product } from '../api/client'
+import { catalogApi, type Category, type Product } from '../api/client'
+import { loadCatalog, MAX_PRODUCTS, type Catalog } from '../lib/loadCatalog'
 import { formatMoney } from '../lib/money'
 import { indexProducts, searchIndex } from '../lib/productSearch'
 
-// The page searches the whole catalog in the browser, so it loads every page
-// up front. catalog-service caps pageSize at 200. Past the cap, searching has
-// to move to the server (SPK-0004, option A).
-const PAGE_SIZE = 200
-const MAX_PAGES = 10
-
-interface Catalog {
-  products: Product[]
-  total: number
-}
-
-async function loadCatalog(): Promise<Catalog | { error: string }> {
-  const fetchPage = (page: number) =>
-    catalogApi.GET('/api/products', { params: { query: { page, pageSize: PAGE_SIZE } } })
-
-  const first = await fetchPage(0)
-  if (first.error || !first.data) return { error: errorMessage(first.error, 'Could not load products.') }
-
-  const total = first.data.total ?? first.data.items?.length ?? 0
-  const pages = Math.min(Math.ceil(total / PAGE_SIZE), MAX_PAGES)
-  const rest = await Promise.all(Array.from({ length: Math.max(pages - 1, 0) }, (_, i) => fetchPage(i + 1)))
-  const failed = rest.find((r) => r.error || !r.data)
-  if (failed) return { error: errorMessage(failed.error, 'Could not load products.') }
-
-  return { products: [first.data, ...rest.map((r) => r.data!)].flatMap((p) => p.items ?? []), total }
-}
+// The count line follows the text this long after the last keystroke, so a
+// screen reader announces it once per pause rather than on every letter
+// (DEC-0019).
+const SETTLE_MS = 500
 
 export default function ProductListPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [categories, setCategories] = useState<Category[]>([])
+  const [categoriesFailed, setCategoriesFailed] = useState(false)
   const [categoryId, setCategoryId] = useState<number | undefined>()
   const [query, setQuery] = useState('')
+  const [settledQuery, setSettledQuery] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    // Without categories the list still works; only category matching is lost.
+    // Without categories the list still works; only category names can't be
+    // searched, and the page says so (DEC-0018).
+    let cancelled = false
     catalogApi
       .GET('/api/categories')
-      .then(({ data }) => setCategories(data ?? []))
-      .catch(() => setCategories([]))
+      .then(({ data, error }) => {
+        if (cancelled) return
+        if (error || !data) {
+          setCategoriesFailed(true)
+          return
+        }
+        setCategories(data)
+      })
+      .catch(() => {
+        if (!cancelled) setCategoriesFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   useEffect(() => {
@@ -66,17 +62,26 @@ export default function ProductListPage() {
     }
   }, [])
 
+  useEffect(() => {
+    const timer = setTimeout(() => setSettledQuery(query), SETTLE_MS)
+    return () => clearTimeout(timer)
+  }, [query])
+
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id!, c.name])), [categories])
   const index = useMemo(() => indexProducts(catalog?.products ?? [], categoryNames), [catalog, categoryNames])
-  const products = useMemo(
-    () => searchIndex(index, query).filter((p) => categoryId === undefined || p.categoryId === categoryId),
-    [index, query, categoryId],
+  const products = useMemo(() => inCategory(searchIndex(index, query), categoryId), [index, query, categoryId])
+  // What the count line reads out: the text as it stood when typing paused.
+  const settledCount = useMemo(
+    () =>
+      settledQuery === query ? products.length : inCategory(searchIndex(index, settledQuery), categoryId).length,
+    [index, settledQuery, query, products, categoryId],
   )
 
   // The list follows the text as it is typed; Search and Enter stay for those
-  // who expect them, and only keep the page from submitting.
+  // who expect them, and only close a phone's keyboard (DEC-0015).
   function onSearch(event: FormEvent) {
     event.preventDefault()
+    searchInput.current?.blur()
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -84,22 +89,28 @@ export default function ProductListPage() {
   }
 
   const loaded = catalog?.products.length ?? 0
-  const filtered = query.trim() !== '' || categoryId !== undefined
+  const text = settledQuery.trim()
+  const categoryName = categoryId === undefined ? undefined : categoryNames.get(categoryId)
 
   let status = ''
-  if (catalog && products.length === 0) {
-    status = query.trim() ? `No products match “${query.trim()}”.` : 'No products found.'
+  if (catalog && loaded === 0) {
+    status = 'No products found.'
+  } else if (catalog && settledCount === 0) {
+    if (categoryName === undefined) status = `No product matches “${text}”.`
+    else if (text) status = `No product in “${categoryName}” matches “${text}”.`
+    else status = `No product in “${categoryName}”.`
   } else if (catalog) {
-    status = filtered ? `${products.length} of ${countOf(loaded)}` : countOf(loaded)
+    status = text || categoryId !== undefined ? `${formatCount(settledCount)} of ${countOf(loaded)}` : countOf(loaded)
   }
 
   return (
     <section>
       <h1>Products</h1>
       <form className="toolbar" onSubmit={onSearch} role="search">
-        <label className="search-field">
+        <label>
           Search
           <input
+            ref={searchInput}
             type="search"
             enterKeyHint="search"
             value={query}
@@ -123,7 +134,7 @@ export default function ProductListPage() {
           </select>
         </label>
         <button type="submit">Search</button>
-        <Link to="/orders/new" className="toolbar-end">
+        <Link to="/orders/new" style={{ marginLeft: 'auto' }}>
           Start an order →
         </Link>
       </form>
@@ -131,43 +142,35 @@ export default function ProductListPage() {
       <p role="status" aria-live="polite" className="search-status">
         {status}
       </p>
-      {catalog && catalog.total > loaded && (
-        <p className="search-cap">
-          Only the first {loaded.toLocaleString('en-IE')} of {catalog.total.toLocaleString('en-IE')} products are
-          searched.
+      {categoriesFailed && <p className="notice">Category names can't be searched right now.</p>}
+      {catalog && catalog.total > MAX_PRODUCTS && (
+        <p className="notice">
+          Only the first {formatCount(MAX_PRODUCTS)} of {formatCount(catalog.total)} products are searched.
         </p>
       )}
 
       {error && <p className="error">{error}</p>}
       {catalog === null && !error && <p>Loading…</p>}
       {products.length > 0 && (
-        <table className="product-table" role="table">
-          <thead role="rowgroup">
-            <tr role="row">
-              <th role="columnheader">Name</th>
-              <th role="columnheader">SKU</th>
-              <th role="columnheader">Category</th>
-              <th role="columnheader" className="num">
-                Price
-              </th>
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>SKU</th>
+              <th>Category</th>
+              <th className="num">Price</th>
             </tr>
           </thead>
-          <tbody role="rowgroup">
+          <tbody>
             {products.map((p) => (
-              <tr key={p.id} role="row" data-testid="product-row">
-                <td role="cell" className="product-name">
+              <tr key={p.id} data-testid="product-row">
+                <td className="product-name">
                   {p.name}
                   {p.description && <span className="product-description">{p.description}</span>}
                 </td>
-                <td role="cell" className="product-sku">
-                  {p.sku}
-                </td>
-                <td role="cell" className="product-category">
-                  {p.categoryId === undefined ? '' : categoryNames.get(p.categoryId)}
-                </td>
-                <td role="cell" className="num product-price">
-                  {formatMoney(p.price?.amount, p.price?.currency)}
-                </td>
+                <td>{p.sku}</td>
+                <td>{p.categoryId === undefined ? '' : categoryNames.get(p.categoryId)}</td>
+                <td className="num">{formatMoney(p.price?.amount, p.price?.currency)}</td>
               </tr>
             ))}
           </tbody>
@@ -177,6 +180,14 @@ export default function ProductListPage() {
   )
 }
 
+function inCategory(products: Product[], categoryId: number | undefined): Product[] {
+  return categoryId === undefined ? products : products.filter((p) => p.categoryId === categoryId)
+}
+
+function formatCount(n: number): string {
+  return n.toLocaleString('en-IE')
+}
+
 function countOf(n: number): string {
-  return n === 1 ? '1 product' : `${n} products`
+  return n === 1 ? '1 product' : `${formatCount(n)} products`
 }

@@ -139,16 +139,7 @@ button:disabled {
   margin-top: 1rem;
 }
 
-.toolbar-end {
-  margin-left: auto;
-}
-
-.search-field input {
-  min-width: 16rem;
-}
-
-.search-status,
-.search-cap {
+.search-status {
   margin: 0 0 0.75rem;
   font-size: 0.9rem;
   color: var(--muted);
@@ -158,97 +149,4 @@ button:disabled {
   display: block;
   font-size: 0.85rem;
   color: var(--muted);
-}
-
-/* Phones: the toolbar stacks and each product row becomes a block. The table
-   keeps explicit roles in the markup, as display: block drops the implicit
-   ones in some browsers. */
-@media (max-width: 600px) {
-  .app-header {
-    flex-wrap: wrap;
-    gap: 0.25rem 1rem;
-    padding: 0.5rem 1rem;
-  }
-
-  main {
-    padding: 1rem;
-  }
-
-  .toolbar {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .toolbar input,
-  .toolbar select,
-  .search-field input {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-  }
-
-  .toolbar-end {
-    margin-left: 0;
-  }
-
-  .product-table,
-  .product-table tbody {
-    display: block;
-  }
-
-  /* Hidden from sight, still read by screen readers. */
-  .product-table thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
-  .product-table tr {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    grid-template-areas:
-      'name name price'
-      'sku category price';
-    column-gap: 0.75rem;
-    padding: 0.6rem 0.75rem;
-    border-bottom: 1px solid #eee;
-  }
-
-  .product-table td {
-    display: block;
-    padding: 0;
-    border: none;
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .product-table .product-name {
-    grid-area: name;
-    font-weight: 600;
-  }
-
-  .product-table .product-description {
-    font-weight: normal;
-  }
-
-  .product-table .product-sku {
-    grid-area: sku;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-
-  .product-table .product-category {
-    grid-area: category;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-
-  .product-table .product-price {
-    grid-area: price;
-    align-self: start;
-    white-space: nowrap;
-  }
 }
