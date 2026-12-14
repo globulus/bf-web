@@ -29,7 +29,7 @@ export interface paths {
         };
         /**
          * Search products
-         * @description Sorted by name. Only active products unless activeOnly=false.
+         * @description Sorted by name, then id. Only active products unless activeOnly=false.
          */
         get: operations["search"];
         put?: never;
