@@ -1,0 +1,49 @@
+FR-0004.AC-5: slot 1's catalog-service as the run found it (WI-0002, Feature QA pass 1)
+
+The stack Globuli started for this run (COMPOSE_PROJECT_NAME=shopfront-slot1)
+runs a catalog-service image built 8 hours before the run, older than the
+checkout it was started from (catalog-service.stack-1 sorts by name, then id:
+CatalogService.java:42, Sort.by("name").and(Sort.by("id"))).
+
+$ docker compose images
+shopfront-slot1-catalog-service-1  ...  0de91786f4d3  566MB  8 hours ago
+shopfront-slot1-web-1              ...  2746e6f162ae  92.2MB About a minute ago
+
+The running service's own OpenAPI description (GET http://localhost:7082/v3/api-docs,
+paths./api/products.get.description):
+"Sorted by name. Only active products unless activeOnly=false."
+(the checkout's says "Sorted by name, then id. ...")
+
+Its database held 437 active products left by an earlier run on this slot
+(names "QA Product 0001" .. "QA Product 0437", ids 1 and 2 both named
+"QA Product 0200"), not the seed.
+
+GET /api/products?pageSize=200&page=0 -> last item  id 2 "QA Product 0200"
+GET /api/products?pageSize=200&page=1 -> first item id 2 "QA Product 0200"
+(5 tries in a row, the same each time; id 1 is in no page.)
+GET /api/products/1 -> 200, name "QA Product 0200"
+
+The web page on that data (browser, /products):
+  status "436 products", 436 rows, 436 distinct names,
+  "QA Product 0200" typed -> 1 row (id 2), "QA Product 0437" found.
+  Screenshot: FR-0004.AC-5-stale-catalog-service-shared-name.png
+The page de-duplicated the repeated id 2 as DEC-0020 asks; id 1 never reached
+it because the running catalog-service has no id tiebreak (WI-0001's change is
+not in its image). Not a fault of this branch; reported to the maintainer.
+
+The web part of AC-5 was then checked against catalogs served in name, id
+order (as catalog-service with WI-0001 answers), in the browser and in
+e2e/product-search-catalogs.spec.ts:
+  437 served, shared name at places 200 and 201:
+    pages requested [0,1,2]; status "437 products"; 437 rows, 437 distinct;
+    "Product 0437" -> P-437 only ("1 of 437 products");
+    "Product 0200" -> P-201, P-200, each once ("2 of 437 products").
+    Screenshot: FR-0004.AC-5-437-shared-name.png
+  2,500 served:
+    pages requested [0..9]; status "2,000 products"; 2,000 rows;
+    notice "Only the first 2,000 of 2,500 products are searched."
+    Screenshot: FR-0004.AC-5-2500-cap-notice.png
+  insertion: "Aaa added first" added after page 0 was answered:
+    438 items served, 437 distinct ids (one repeated at the page boundary);
+    status "437 products"; 437 rows, 437 distinct; no product twice.
+    Screenshot: FR-0004.AC-5-insertion-no-duplicate.png

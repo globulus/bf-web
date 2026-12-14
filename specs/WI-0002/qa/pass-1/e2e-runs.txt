@@ -1,0 +1,14 @@
+WI-0002 Feature QA pass 1: E2E runs (Playwright 1.63.0, the one project "chromium",
+E2E_BASE_URL=http://localhost:7080, slot 1, seed catalog put back as browser-checks.txt says)
+
+$ npm run e2e -- --repeat-each=3 --retries=0 e2e/products.spec.ts e2e/product-search-catalogs.spec.ts
+Running 66 tests using 6 workers
+66 passed (9.4s)   (22 tests x 3, no failure on any repeat)
+
+$ npm run e2e -- --retries=0          (whole suite, once, after the last change)
+Running 24 tests using 3 workers
+24 passed (8.8s)   (orders.spec.ts 2, products.spec.ts 12, product-search-catalogs.spec.ts 10)
+
+$ npx tsc -p tsconfig.node.json --noEmit     -> no output, exit 0
+$ npx eslint e2e                             -> no output, exit 0
+(The project has no unused-code check.)

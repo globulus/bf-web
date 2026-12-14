@@ -1,0 +1,74 @@
+WI-0002 Feature QA pass 1: what the browser showed (Chrome DevTools, http://localhost:7080/products)
+
+Data. Slot 1's catalog held 437 "QA Product" rows from an earlier run, not the
+seed (see FR-0004.AC-5-stack-catalog-service.txt). Before the seed checks the
+catalog was put back to the seed through catalog-service's API (PUT
+/api/products/{id}): ids 1-12 to the seed's name, description, category and
+active flag (stack-1/seed/catalog.sql:11-24), ids 13-437 set inactive.
+PUT cannot change a SKU, so ids 1-12 keep SKUs "QA1-…" instead of the seed's;
+no case below searches by a seed SKU (SKU matching was checked on served
+catalogs, AC-2 "v60"). Result: GET /api/products -> total 11, the seed's 11
+active products with their prices.
+
+FR-0004.AC-1 (seed)
+  typed g -> 10 rows (all but Tamper 58mm); gr -> Electric grinder, Hand grinder;
+  gri -> Electric grinder, Hand grinder; status "2 of 11 products".
+  /api requests over the whole session: /api/categories and
+  /api/products?page=0&pageSize=200 only (none while typing, on Enter, on Search).
+  Enter: rows and text unchanged. Search button: unchanged, URL unchanged.
+  Escape -> field "", 11 rows, "11 products". Field emptied by an input event
+  (what the clear button does) -> 11 rows. "   " -> 11 rows, "11 products".
+  Category Grinders + "hand" -> Hand grinder only, "1 of 11 products".
+  Screenshots: FR-0004.AC-1-typed-gri.png, FR-0004.AC-1-category-and-text.png
+
+FR-0004.AC-6 (seed)
+  Description under the name: span display block, 13.6px vs name 16px,
+  colour rgb(107,107,107) vs rgb(34,34,34). Tamper 58mm cell: "Tamper 58mm", no
+  description element. status role, aria-live="polite".
+  whole list "11 products"; brewing -> "3 of 11 products" (French press 8 cup,
+  Paper filters (100), Pour-over dripper); xyz -> "No product matches “xyz”.";
+  Coffee + hand -> "No product in “Coffee” matches “hand”."; field keeps text.
+  grinder typed 50 ms apart: status changed once, to "2 of 11 products", 501 ms
+  after the last letter; rows after each letter g 10, gr..grinder 2.
+  1,250 served products -> "1,250 products" (e2e).
+  Screenshots: FR-0004.AC-6-whole-list-descriptions.png, FR-0004.AC-6-brewing-count.png,
+  FR-0004.AC-6-no-match-xyz.png, FR-0004.AC-6-coffee-hand.png
+
+FR-0004.AC-7 (seed)
+  products request held 4 s: "Loading…" shown, "burr" typed into the field
+  (screenshot), on arrival Electric grinder, Hand grinder, "2 of 11 products".
+  Also under Chrome's "Slow 3G" network emulation: typing during Loading…, then
+  Electric grinder, Hand grinder.
+  products 500 {message:"Database unavailable"} -> "Database unavailable", field present.
+  products network failure -> "Could not load products.", field present.
+  categories 500 -> 11 rows, notice "Category names can't be searched right now.",
+  filter offers only "All"; burr -> Electric grinder, Hand grinder; brewing -> none,
+  "No product matches “brewing”.", notice still shown.
+  Console in each: only an [issue] "A form field element should have an id or
+  name attribute", no error.
+  Screenshots: FR-0004.AC-7-typed-while-loading.png, FR-0004.AC-7-burr-on-arrival.png,
+  FR-0004.AC-7-http-500.png, FR-0004.AC-7-network-failure.png,
+  FR-0004.AC-7-categories-500-burr.png, FR-0004.AC-7-categories-500-brewing.png
+
+FR-0004.AC-2 (first table served in the page; inactive "Hand grinder (old model)"
+served only to activeOnly=false)
+  brewing -> French press 8 cup, Paper filters (100), Pour-over dripper
+  burr -> Electric grinder, Hand grinder; timer -> Coffee scale;
+  ethiopia -> Filter beans 250g; v60 -> Pour-over dripper;
+  dripper -> Pour-over dripper, Paper filters (100); grinder -> Electric grinder,
+  Hand grinder; pour dripper -> Pour-over dripper, Paper filters (100);
+  pour glass -> none. Status for grinder "2 of 7 products".
+  Screenshots: FR-0004.AC-2-grinder-no-inactive.png, FR-0004.AC-2-brewing-category-only.png
+
+FR-0004.AC-3 (second table)
+  ESPRESSO, éspresso, Espresso -> Espresso beans 1kg (seed catalog);
+  cevapi zacin -> Ćevapi začin; duvec, ĐUVEČ -> Đuveč; strukle -> Sir s vrhnjem;
+  káva -> Kava; 100% -> 100% arabica; % and _ on Espresso beans 1kg; Robusta -> none.
+  Screenshots: FR-0004.AC-3-duvec-uppercase.png, FR-0004.AC-3-percent-literal.png
+
+FR-0004.AC-4 (third table plus one product without "tea")
+  tea -> Tea alpha, Tea uniform, Victor tea, Whisksteady, Xray, Yankee, Zulu;
+  "7 of 8 products". Screenshot: FR-0004.AC-4-tea-order.png
+  Two words ("green tea", worst word then sum): e2e only.
+
+FR-0004.AC-5: see FR-0004.AC-5-stack-catalog-service.txt
