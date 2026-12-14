@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { catalogGet, fail, manyProducts, ok, pagedProducts, resetApiMocks, sampleProducts } from '../test/api-mock'
 import ProductListPage from './ProductListPage'
 
@@ -14,6 +14,7 @@ vi.mock('../api/client', async (orig) => ({
 const categories = [
   { id: 1, name: 'Coffee', slug: 'coffee' },
   { id: 2, name: 'Grinders', slug: 'grinders' },
+  { id: 3, name: 'Brewing', slug: 'brewing' },
 ]
 
 function renderPage() {
@@ -36,11 +37,22 @@ const productCalls = () => catalogGet.mock.calls.filter(([path]) => path === '/a
 const rowNames = () =>
   screen.queryAllByTestId('product-row').map((row) => within(row).getAllByRole('cell')[0].firstChild?.textContent)
 const searchBox = () => screen.getByRole('searchbox', { name: 'Search' })
+const status = () => screen.getByRole('status')
+/** Lets the count line catch up: it follows the text 500 ms after the last change. */
+const settle = () => act(() => vi.advanceTimersByTimeAsync(500))
 
 describe('ProductListPage', () => {
+  let user: UserEvent
+
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     resetApiMocks()
     serve(sampleProducts)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   it('lists products with price and category', async () => {
@@ -63,11 +75,20 @@ describe('ProductListPage', () => {
     renderPage()
     await screen.findByText('Espresso beans 1kg')
 
-    await userEvent.type(screen.getByPlaceholderText("Name, SKU or what it's for"), 'grinder')
-    await userEvent.click(screen.getByRole('button', { name: 'Search' }))
+    await user.type(screen.getByPlaceholderText("Name, SKU or what it's for"), 'grinder')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
 
     expect(catalogGet).toHaveBeenCalledWith('/api/products', { params: { query: { page: 0, pageSize: 200 } } })
     expect(rowNames()).toEqual(['Hand grinder'])
+  })
+
+  it('leaves activeOnly at its default, so inactive products never arrive', async () => {
+    renderPage()
+    await screen.findByText('Espresso beans 1kg')
+
+    for (const [, init] of productCalls()) {
+      expect(init.params.query).not.toHaveProperty('activeOnly')
+    }
   })
 
   it('shows the catalog error message', async () => {
@@ -95,11 +116,11 @@ describe('ProductListPage', () => {
       renderPage()
       await screen.findByText('Espresso beans 1kg')
 
-      await userEvent.type(searchBox(), 'burrs')
+      await user.type(searchBox(), 'burrs')
       expect(rowNames()).toEqual(['Hand grinder'])
 
-      await userEvent.clear(searchBox())
-      await userEvent.type(searchBox(), 'coffee')
+      await user.clear(searchBox())
+      await user.type(searchBox(), 'coffee')
       expect(rowNames()).toEqual(['Espresso beans 1kg', 'Free sample'])
     })
   })
@@ -115,11 +136,11 @@ describe('ProductListPage', () => {
       renderPage()
       await screen.findByText('Cup')
 
-      await userEvent.type(searchBox(), 'g')
+      await user.type(searchBox(), 'g')
       expect(rowNames()).toEqual(['Green tea', 'Hand grinder', 'Mug'])
-      await userEvent.type(searchBox(), 'r')
+      await user.type(searchBox(), 'r')
       expect(rowNames()).toEqual(['Green tea', 'Hand grinder'])
-      await userEvent.type(searchBox(), 'i')
+      await user.type(searchBox(), 'i')
       expect(rowNames()).toEqual(['Hand grinder'])
 
       expect(productCalls()).toHaveLength(1)
@@ -133,9 +154,40 @@ describe('ProductListPage', () => {
       renderPage()
       await screen.findByText('Paper filters')
 
-      await userEvent.type(searchBox(), 'dripper')
+      await user.type(searchBox(), 'dripper')
 
       expect(rowNames()).toEqual(['Pour-over dripper', 'Paper filters'])
+    })
+
+    it('changes nothing on Search or Enter, sends no request, and closes the keyboard', async () => {
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+      await user.type(searchBox(), 'grinder')
+      const calls = catalogGet.mock.calls.length
+
+      await user.click(searchBox())
+      await user.keyboard('{Enter}')
+      expect(searchBox()).not.toHaveFocus()
+      expect(rowNames()).toEqual(['Hand grinder'])
+
+      await user.click(searchBox())
+      await user.click(screen.getByRole('button', { name: 'Search' }))
+      expect(searchBox()).not.toHaveFocus()
+      expect(rowNames()).toEqual(['Hand grinder'])
+
+      expect(catalogGet.mock.calls.length).toBe(calls)
+      expect(searchBox()).toHaveValue('grinder')
+    })
+
+    it("shows everything again when the field's clear button empties it", async () => {
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+      await user.type(searchBox(), 'grinder')
+      expect(rowNames()).toEqual(['Hand grinder'])
+
+      fireEvent.change(searchBox(), { target: { value: '' } })
+
+      expect(screen.getAllByTestId('product-row')).toHaveLength(3)
     })
   })
 
@@ -144,23 +196,45 @@ describe('ProductListPage', () => {
       renderPage()
       await screen.findByText('Espresso beans 1kg')
 
-      await userEvent.type(searchBox(), text)
+      await user.type(searchBox(), text)
+      await settle()
 
       expect(screen.queryAllByTestId('product-row')).toHaveLength(0)
-      expect(screen.getByRole('status')).toHaveTextContent(`No products match “${text}”.`)
+      expect(status()).toHaveTextContent(`No product matches “${text}”.`)
       expect(searchBox()).toHaveValue(text)
+    })
+
+    it('names the trimmed text and keeps what was typed', async () => {
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+
+      await user.type(searchBox(), '  xyz ')
+      await settle()
+
+      expect(status()).toHaveTextContent(/^No product matches “xyz”\.$/)
+      expect(searchBox()).toHaveValue('  xyz ')
+    })
+
+    it('says so when the catalog is empty', async () => {
+      serve([])
+      renderPage()
+
+      await settle()
+
+      expect(status()).toHaveTextContent('No products found.')
+      expect(screen.queryByText('Loading…')).toBeNull()
     })
 
     it('shows everything again for spaces only, and after Escape', async () => {
       renderPage()
       await screen.findByText('Espresso beans 1kg')
 
-      await userEvent.type(searchBox(), '   ')
+      await user.type(searchBox(), '   ')
       expect(screen.getAllByTestId('product-row')).toHaveLength(3)
 
-      await userEvent.type(searchBox(), 'xyz')
+      await user.type(searchBox(), 'xyz')
       expect(screen.queryAllByTestId('product-row')).toHaveLength(0)
-      await userEvent.type(searchBox(), '{Escape}')
+      await user.type(searchBox(), '{Escape}')
       expect(searchBox()).toHaveValue('')
       expect(screen.getAllByTestId('product-row')).toHaveLength(3)
     })
@@ -177,12 +251,14 @@ describe('ProductListPage', () => {
       renderPage()
 
       expect(screen.getByText('Loading…')).toBeInTheDocument()
-      await userEvent.type(searchBox(), 'hand')
+      await user.type(searchBox(), 'hand')
       arrive({ data: { items: sampleProducts, total: 3, page: 0, pageSize: 200 }, error: undefined })
 
       expect(await screen.findByText('Hand grinder')).toBeInTheDocument()
       expect(rowNames()).toEqual(['Hand grinder'])
       expect(screen.queryByText('Loading…')).toBeNull()
+      await settle()
+      expect(status()).toHaveTextContent('1 of 3 products')
     })
 
     it('says so when the products cannot be reached', async () => {
@@ -196,7 +272,7 @@ describe('ProductListPage', () => {
       expect(searchBox()).toBeInTheDocument()
     })
 
-    it('still lists products when the categories cannot be loaded', async () => {
+    it('still lists products when the categories cannot be reached, and says category names are not searched', async () => {
       catalogGet.mockImplementation((path: string, init?: { params?: { query?: object } }) =>
         path === '/api/categories'
           ? Promise.reject(new TypeError('Failed to fetch'))
@@ -207,6 +283,37 @@ describe('ProductListPage', () => {
 
       expect(await screen.findByText('Espresso beans 1kg')).toBeInTheDocument()
       expect(screen.getAllByTestId('product-row')).toHaveLength(3)
+      expect(await screen.findByText("Category names can't be searched right now.")).toBeInTheDocument()
+    })
+
+    it('says category names are not searched when categories are answered with an error, and still searches the rest', async () => {
+      catalogGet.mockImplementation((path: string, init?: { params?: { query?: object } }) =>
+        path === '/api/categories'
+          ? fail(500, { error: 'internal', message: 'Database unavailable' })
+          : pagedProducts(sampleProducts)(init?.params?.query ?? {}),
+      )
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+
+      expect(await screen.findByText("Category names can't be searched right now.")).toBeInTheDocument()
+      expect(within(screen.getByLabelText('Category')).getAllByRole('option').map((o) => o.textContent)).toEqual([
+        'All',
+      ])
+
+      await user.type(searchBox(), 'burr')
+      expect(rowNames()).toEqual(['Hand grinder'])
+
+      await user.clear(searchBox())
+      await user.type(searchBox(), 'grinders')
+      expect(rowNames()).toEqual([])
+      expect(screen.getByText("Category names can't be searched right now.")).toBeInTheDocument()
+    })
+
+    it('shows no category notice when the categories load', async () => {
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+
+      expect(screen.queryByText("Category names can't be searched right now.")).toBeNull()
     })
   })
 
@@ -221,7 +328,7 @@ describe('ProductListPage', () => {
         { page: 1, pageSize: 200 },
         { page: 2, pageSize: 200 },
       ])
-      await userEvent.type(searchBox(), 'product 450')
+      await user.type(searchBox(), 'product 450')
       expect(rowNames()).toEqual(['Product 450'])
     })
 
@@ -232,6 +339,27 @@ describe('ProductListPage', () => {
       expect(await screen.findByText('Only the first 2,000 of 5,000 products are searched.')).toBeInTheDocument()
       const pages = productCalls().map(([, init]) => init.params.query.page)
       expect(pages).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+      expect(status()).toHaveTextContent('2,000 products')
+    })
+
+    it('shows no cap notice when the whole catalog is loaded', async () => {
+      serve(manyProducts(450))
+      renderPage()
+      await screen.findByText('Product 1')
+
+      expect(screen.queryByText(/are searched\./)).toBeNull()
+    })
+
+    it('lists a product the API repeats once', async () => {
+      const products = manyProducts(200)
+      serve([...products, { ...products[199] }])
+      const consoleError = vi.spyOn(console, 'error')
+      renderPage()
+      await screen.findByText('Product 1')
+
+      expect(rowNames().filter((name) => name === 'Product 200')).toHaveLength(1)
+      expect(screen.getAllByTestId('product-row')).toHaveLength(200)
+      expect(consoleError).not.toHaveBeenCalled()
     })
   })
 
@@ -239,12 +367,52 @@ describe('ProductListPage', () => {
     it('reads out how many match in a live region', async () => {
       renderPage()
       await screen.findByText('Espresso beans 1kg')
-      const status = screen.getByRole('status')
 
-      expect(status).toHaveAttribute('aria-live', 'polite')
-      expect(status).toHaveTextContent('3 products')
-      await userEvent.type(searchBox(), 'grinder')
-      expect(status).toHaveTextContent('1 of 3 products')
+      expect(status()).toHaveAttribute('aria-live', 'polite')
+      expect(status()).toHaveTextContent('3 products')
+      await user.type(searchBox(), 'grinder')
+      await settle()
+      expect(status()).toHaveTextContent('1 of 3 products')
+    })
+
+    it('says "1 product" for one', async () => {
+      serve([sampleProducts[0]])
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+
+      expect(status()).toHaveTextContent(/^1 product$/)
+    })
+
+    it('writes numbers with a thousands separator', async () => {
+      serve(manyProducts(1250))
+      renderPage()
+      await screen.findByText('Product 1')
+
+      expect(status()).toHaveTextContent(/^1,250 products$/)
+      await user.type(searchBox(), 'product 1')
+      await settle()
+      expect(status()).toHaveTextContent(/^\d[\d,]* of 1,250 products$/)
+    })
+
+    it('changes once, 500 ms after the last of several keystrokes', async () => {
+      const typist = userEvent.setup({ delay: 50, advanceTimers: vi.advanceTimersByTime })
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+      const texts: string[] = []
+      const observer = new MutationObserver(() => texts.push(status().textContent ?? ''))
+      observer.observe(status(), { childList: true, characterData: true, subtree: true })
+
+      await typist.type(searchBox(), 'grinder')
+      expect(rowNames()).toEqual(['Hand grinder'])
+      await act(() => vi.advanceTimersByTimeAsync(400))
+      expect(status()).toHaveTextContent(/^3 products$/)
+      expect(texts).toEqual([])
+
+      await act(() => vi.advanceTimersByTimeAsync(100))
+      expect(status()).toHaveTextContent(/^1 of 3 products$/)
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      observer.disconnect()
+      expect(texts).toEqual(['1 of 3 products'])
     })
   })
 
@@ -253,15 +421,27 @@ describe('ProductListPage', () => {
       renderPage()
       await screen.findByText('Espresso beans 1kg')
 
-      await userEvent.selectOptions(screen.getByLabelText('Category'), 'Coffee')
+      await user.selectOptions(screen.getByLabelText('Category'), 'Coffee')
       expect(rowNames()).toEqual(['Espresso beans 1kg', 'Free sample'])
-      await userEvent.type(searchBox(), 'free')
+      expect(status()).toHaveTextContent(/^2 of 3 products$/)
+      await user.type(searchBox(), 'free')
       expect(rowNames()).toEqual(['Free sample'])
-      await userEvent.selectOptions(screen.getByLabelText('Category'), 'Grinders')
+      await user.selectOptions(screen.getByLabelText('Category'), 'Grinders')
       expect(rowNames()).toEqual([])
-      expect(screen.getByRole('status')).toHaveTextContent('No products match “free”.')
+      await settle()
+      expect(status()).toHaveTextContent('No product in “Grinders” matches “free”.')
 
       expect(productCalls()).toHaveLength(1)
+    })
+
+    it('says so when the picked category holds nothing', async () => {
+      renderPage()
+      await screen.findByText('Espresso beans 1kg')
+
+      await user.selectOptions(screen.getByLabelText('Category'), 'Brewing')
+
+      expect(rowNames()).toEqual([])
+      expect(status()).toHaveTextContent(/^No product in “Brewing”\.$/)
     })
   })
 })

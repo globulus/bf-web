@@ -131,6 +131,21 @@ describe('matchProducts', () => {
     expect(find('')).toEqual(names(seed))
   })
 
+  it('ranks several words by the worst word, then by the sum of places', () => {
+    const products: SearchableProduct[] = [
+      { sku: 'S-1', name: 'Mug', description: 'a tea cup', categoryId: 1 },
+      { sku: 'CUP-1', name: 'Tea', categoryId: 1 },
+      { sku: 'S-3', name: 'Hot teacup', categoryId: 1 },
+      { sku: 'S-4', name: 'Teacup', categoryId: 1 },
+      { sku: 'S-5', name: 'Tea cup', categoryId: 1 },
+      { sku: 'S-6', name: 'Cupboard tea', categoryId: 1 },
+    ]
+
+    // worst/sum: Cupboard tea 1/1, Tea cup 1/1, Teacup 2/2, Hot teacup 2/3,
+    // Tea 3/3, Mug 5/10.
+    expect(find('tea cup', products)).toEqual(['Cupboard tea', 'Tea cup', 'Teacup', 'Hot teacup', 'Tea', 'Mug'])
+  })
+
   it('filters 5,000 products in well under 50 ms', () => {
     const many: SearchableProduct[] = Array.from({ length: 5000 }, (_, i) => ({
       sku: `SKU-${i}`,
@@ -149,5 +164,90 @@ describe('matchProducts', () => {
 
     timings.sort((a, b) => a - b)
     expect(timings[10]).toBeLessThan(50)
+  })
+})
+
+// FR-0004's Examples, row by row. Category ids as there: 1 Coffee, 2 Grinders,
+// 3 Brewing, 4 Accessories.
+describe('FR-0004 examples', () => {
+  // First table, AC-2: the seven active products. The inactive "Hand grinder
+  // (old model)" never reaches the page (the API leaves it out by default).
+  const firstTable: SearchableProduct[] = [
+    { name: 'Hand grinder', sku: 'GR-HAND-01', categoryId: 2, description: 'Steel burrs, 35 g hopper.' },
+    { name: 'Electric grinder', sku: 'GR-ELEC-02', categoryId: 2, description: '40 mm flat burrs, 30 settings.' },
+    { name: 'Pour-over dripper', sku: 'BRW-V60-02', categoryId: 3, description: 'Ceramic, size 02.' },
+    { name: 'Paper filters (100)', sku: 'BRW-FILT-100', categoryId: 3, description: 'For the pour-over dripper.' },
+    { name: 'French press 8 cup', sku: 'BRW-PRESS-8', categoryId: 3, description: 'Borosilicate glass.' },
+    { name: 'Coffee scale', sku: 'ACC-SCALE-1', categoryId: 4, description: 'With timer. 0.1 g resolution.' },
+    { name: 'Filter beans 250g', sku: 'BEAN-FLT-250', categoryId: 1, description: 'Light roast from Ethiopia. Floral.' },
+  ]
+
+  it.each([
+    ['brewing', ['French press 8 cup', 'Paper filters (100)', 'Pour-over dripper']],
+    ['burr', ['Electric grinder', 'Hand grinder']],
+    ['timer', ['Coffee scale']],
+    ['ethiopia', ['Filter beans 250g']],
+    ['v60', ['Pour-over dripper']],
+    ['dripper', ['Pour-over dripper', 'Paper filters (100)']],
+    ['grinder', ['Electric grinder', 'Hand grinder']],
+    ['pour dripper', ['Pour-over dripper', 'Paper filters (100)']],
+    ['pour glass', []],
+  ])('AC-2: "%s" shows %j', (text, expected) => {
+    expect(find(text, firstTable)).toEqual(expected)
+  })
+
+  const espresso: SearchableProduct = { name: 'Espresso beans 1kg' }
+  const croatian: SearchableProduct[] = [
+    { name: 'Ćevapi začin' },
+    { name: 'Đuveč' },
+    { name: 'Sir s vrhnjem', description: 'Za štrukle' },
+    { name: 'Kava' },
+  ]
+  const robusta: SearchableProduct = { name: 'Robusta' }
+
+  it.each([
+    [[espresso], 'ESPRESSO', ['Espresso beans 1kg']],
+    [[espresso], 'éspresso', ['Espresso beans 1kg']],
+    [[espresso], 'Espresso', ['Espresso beans 1kg']],
+    [croatian, 'cevapi zacin', ['Ćevapi začin']],
+    [croatian, 'duvec', ['Đuveč']],
+    [croatian, 'ĐUVEČ', ['Đuveč']],
+    [croatian, 'strukle', ['Sir s vrhnjem']],
+    [croatian, 'káva', ['Kava']],
+    [[{ name: '100% arabica' }, robusta], '100%', ['100% arabica']],
+    [[espresso, robusta], '%', []],
+    [[espresso, robusta], '_', []],
+  ])('AC-3: %j, "%s" shows %j', (products, text, expected) => {
+    expect(find(text, products)).toEqual(expected)
+  })
+
+  // Third table, AC-4: listed out of order, so the ranking has to put them in
+  // place. Category 1 is "Other" here, 5 "Teapots".
+  const thirdTable: SearchableProduct[] = [
+    { name: 'Zulu', sku: 'S-1', categoryId: 1, description: 'has tea in it' },
+    { name: 'Yankee', sku: 'S-2', categoryId: 5 },
+    { name: 'Xray', sku: 'TEA-1', categoryId: 1 },
+    { name: 'Whisksteady', sku: 'S-4', categoryId: 1 },
+    { name: 'Victor tea', sku: 'S-5', categoryId: 1 },
+    { name: 'Tea uniform', sku: 'S-6', categoryId: 1 },
+    { name: 'Tea alpha', sku: 'S-7', categoryId: 1 },
+  ]
+  const thirdCategories = new Map([
+    [1, 'Other'],
+    [5, 'Teapots'],
+  ])
+  const teaOrder = names(matchProducts(thirdTable, thirdCategories, 'tea'))
+
+  it.each([
+    ['Tea alpha', 1],
+    ['Tea uniform', 2],
+    ['Victor tea', 3],
+    ['Whisksteady', 4],
+    ['Xray', 5],
+    ['Yankee', 6],
+    ['Zulu', 7],
+  ])('AC-4: "tea" puts %s at position %i', (name, position) => {
+    expect(teaOrder).toHaveLength(7)
+    expect(teaOrder[position - 1]).toBe(name)
   })
 })
